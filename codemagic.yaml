@@ -1,0 +1,55 @@
+workflows:
+  ios-appstore-release:
+    name: Prism Jam iOS App Store Release
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: prism_jam_asc
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.prismjam.prismJam
+      groups:
+        - admob_ios_secrets
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Inject iOS AdMob App ID into Info.plist
+        script: |
+          if [ -n "$ADMOB_IOS_APP_ID" ]; then
+            /usr/libexec/PlistBuddy -c "Set :GADApplicationIdentifier $ADMOB_IOS_APP_ID" ios/Runner/Info.plist
+            echo "Injected production iOS AdMob App ID into Info.plist"
+          fi
+      - name: Get Flutter packages & prepare iOS Podfile
+        script: |
+          flutter packages pub get
+          flutter precache --ios
+          flutter build ios --config-only --no-codesign
+          if [ -f ios/Podfile ]; then
+            sed -i '' "s/^# *platform :ios.*/platform :ios, '13.0'/" ios/Podfile
+            grep -q "platform :ios" ios/Podfile || sed -i '' "1i\\
+          platform :ios, '13.0'
+          " ios/Podfile
+          fi
+      - name: Install CocoaPods dependencies
+        script: |
+          cd ios && pod install --repo-update
+      - name: Set up Xcode code signing
+        script: |
+          xcode-project use-profiles
+      - name: Build signed iOS App Store IPA
+        script: |
+          flutter build ipa --release \
+            --dart-define=USE_PROD_ADS=true \
+            --dart-define=ADMOB_IOS_REWARDED_ID="$ADMOB_IOS_REWARDED_ID" \
+            --dart-define=ADMOB_IOS_INTERSTITIAL_ID="$ADMOB_IOS_INTERSTITIAL_ID" \
+            --export-options-plist=/Users/builder/export_options.plist
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+        submit_to_app_store: false

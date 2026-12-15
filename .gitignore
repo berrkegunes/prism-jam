@@ -19,6 +19,7 @@ android/key.properties
 android/upload-keystore.jks
 *.jks
 *.keystore
+*.p8
 .env
 .env.*
 
