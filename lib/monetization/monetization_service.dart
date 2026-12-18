@@ -20,6 +20,11 @@ class MonetizationService {
   InterstitialAd? _interstitialAd;
   bool _loadingRewarded = false;
   bool _loadingInterstitial = false;
+  int _rewardedRetries = 0;
+  int _interstitialRetries = 0;
+  Timer? _rewardedRetryTimer;
+  Timer? _interstitialRetryTimer;
+  Completer<RewardedAd?>? _rewardedLoadCompleter;
   DateTime _lastInterstitialAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   StreamSubscription<List<PurchaseDetails>>? _iapSub;
@@ -60,6 +65,8 @@ class MonetizationService {
   }
 
   void dispose() {
+    _rewardedRetryTimer?.cancel();
+    _interstitialRetryTimer?.cancel();
     _rewardedAd?.dispose();
     _interstitialAd?.dispose();
     _iapSub?.cancel();
@@ -70,11 +77,18 @@ class MonetizationService {
     return _products[productId]?.price ?? fallback;
   }
 
-  void _preloadRewarded() {
-    if (!AdConfig.isMobileNative || _loadingRewarded || _rewardedAd != null) {
-      return;
+  Future<RewardedAd?> _preloadRewarded({bool resetRetries = false}) {
+    if (!AdConfig.isMobileNative) return Future.value(null);
+    if (_rewardedAd != null) return Future.value(_rewardedAd);
+    if (_loadingRewarded && _rewardedLoadCompleter != null) {
+      return _rewardedLoadCompleter!.future;
     }
+    if (resetRetries) _rewardedRetries = 0;
+    _rewardedRetryTimer?.cancel();
     _loadingRewarded = true;
+    final loadCompleter = Completer<RewardedAd?>();
+    _rewardedLoadCompleter = loadCompleter;
+
     RewardedAd.load(
       adUnitId: AdConfig.rewardedAdUnitId,
       request: const AdRequest(),
@@ -82,14 +96,25 @@ class MonetizationService {
         onAdLoaded: (ad) {
           _rewardedAd = ad;
           _loadingRewarded = false;
+          _rewardedRetries = 0;
+          if (!loadCompleter.isCompleted) loadCompleter.complete(ad);
         },
         onAdFailedToLoad: (err) {
-          debugPrint('RewardedAd failed to load: ${err.message}');
+          debugPrint('RewardedAd failed to load (${err.code}): ${err.message}');
           _rewardedAd = null;
           _loadingRewarded = false;
+          if (!loadCompleter.isCompleted) loadCompleter.complete(null);
+          if (_rewardedRetries < 3) {
+            _rewardedRetries++;
+            final delaySec = 5 * _rewardedRetries * _rewardedRetries;
+            _rewardedRetryTimer = Timer(Duration(seconds: delaySec), () {
+              _preloadRewarded();
+            });
+          }
         },
       ),
     );
+    return loadCompleter.future;
   }
 
   void _preloadInterstitial() {
@@ -99,6 +124,7 @@ class MonetizationService {
         ProgressStore.instance.adsRemoved) {
       return;
     }
+    _interstitialRetryTimer?.cancel();
     _loadingInterstitial = true;
     InterstitialAd.load(
       adUnitId: AdConfig.interstitialAdUnitId,
@@ -107,11 +133,21 @@ class MonetizationService {
         onAdLoaded: (ad) {
           _interstitialAd = ad;
           _loadingInterstitial = false;
+          _interstitialRetries = 0;
         },
         onAdFailedToLoad: (err) {
-          debugPrint('InterstitialAd failed to load: ${err.message}');
+          debugPrint(
+            'InterstitialAd failed to load (${err.code}): ${err.message}',
+          );
           _interstitialAd = null;
           _loadingInterstitial = false;
+          if (_interstitialRetries < 3) {
+            _interstitialRetries++;
+            final delaySec = 8 * _interstitialRetries * _interstitialRetries;
+            _interstitialRetryTimer = Timer(Duration(seconds: delaySec), () {
+              _preloadInterstitial();
+            });
+          }
         },
       ),
     );
@@ -124,9 +160,13 @@ class MonetizationService {
     required String rewardLabel,
   }) async {
     if (AdConfig.isMobileNative) {
-      final ad = _rewardedAd;
+      // Actively wait up to 4.5s for an on-demand load if not yet preloaded.
+      final ad =
+          _rewardedAd ??
+          await _preloadRewarded(
+            resetRetries: true,
+          ).timeout(const Duration(milliseconds: 4500), onTimeout: () => null);
       if (ad == null) {
-        _preloadRewarded();
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -148,12 +188,12 @@ class MonetizationService {
       ad.fullScreenContentCallback = FullScreenContentCallback(
         onAdDismissedFullScreenContent: (a) {
           a.dispose();
-          _preloadRewarded();
+          _preloadRewarded(resetRetries: true);
           if (!completer.isCompleted) completer.complete(earned);
         },
         onAdFailedToShowFullScreenContent: (a, err) {
           a.dispose();
-          _preloadRewarded();
+          _preloadRewarded(resetRetries: true);
           if (!completer.isCompleted) completer.complete(false);
         },
       );

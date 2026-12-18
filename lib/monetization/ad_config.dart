@@ -51,14 +51,15 @@ class AdConfig {
     if (kDebugMode || useTestAds) {
       return Platform.isIOS ? _testIosRewarded : _testAndroidRewarded;
     }
-    return Platform.isIOS ? prodIosRewardedId : prodAndroidRewardedId;
+    return (Platform.isIOS ? prodIosRewardedId : prodAndroidRewardedId).trim();
   }
 
   static String get interstitialAdUnitId {
     if (kDebugMode || useTestAds) {
       return Platform.isIOS ? _testIosInterstitial : _testAndroidInterstitial;
     }
-    return Platform.isIOS ? prodIosInterstitialId : prodAndroidInterstitialId;
+    return (Platform.isIOS ? prodIosInterstitialId : prodAndroidInterstitialId)
+        .trim();
   }
 }
 

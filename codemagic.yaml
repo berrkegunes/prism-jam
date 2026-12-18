@@ -15,12 +15,29 @@ workflows:
       xcode: latest
       cocoapods: default
     scripts:
-      - name: Inject iOS AdMob App ID into Info.plist
+      - name: Validate & inject iOS AdMob App ID into Info.plist
         script: |
-          if [ -n "$ADMOB_IOS_APP_ID" ]; then
-            /usr/libexec/PlistBuddy -c "Set :GADApplicationIdentifier $ADMOB_IOS_APP_ID" ios/Runner/Info.plist
-            echo "Injected production iOS AdMob App ID into Info.plist"
+          CLEAN_APP_ID="$(printf '%s' "$ADMOB_IOS_APP_ID" | tr -d '[:space:]')"
+          CLEAN_INT_ID="$(printf '%s' "$ADMOB_IOS_INTERSTITIAL_ID" | tr -d '[:space:]')"
+          CLEAN_REW_ID="$(printf '%s' "$ADMOB_IOS_REWARDED_ID" | tr -d '[:space:]')"
+          if ! printf '%s' "$CLEAN_APP_ID" | grep -Eq '^ca-app-pub-[0-9]{16}~[0-9]{10}$'; then
+            echo "ERROR: ADMOB_IOS_APP_ID format invalid (length=${#CLEAN_APP_ID}). Expected ca-app-pub-16digits~10digits."
+            exit 1
           fi
+          if ! printf '%s' "$CLEAN_INT_ID" | grep -Eq '^ca-app-pub-[0-9]{16}/[0-9]{10}$'; then
+            echo "ERROR: ADMOB_IOS_INTERSTITIAL_ID format invalid (length=${#CLEAN_INT_ID}). Expected ca-app-pub-16digits/10digits."
+            exit 1
+          fi
+          if ! printf '%s' "$CLEAN_REW_ID" | grep -Eq '^ca-app-pub-[0-9]{16}/[0-9]{10}$'; then
+            echo "ERROR: ADMOB_IOS_REWARDED_ID format invalid (length=${#CLEAN_REW_ID}). Expected ca-app-pub-16digits/10digits."
+            exit 1
+          fi
+          if [ "$CLEAN_INT_ID" = "$CLEAN_REW_ID" ]; then
+            echo "ERROR: ADMOB_IOS_INTERSTITIAL_ID and ADMOB_IOS_REWARDED_ID are identical!"
+            exit 1
+          fi
+          /usr/libexec/PlistBuddy -c "Set :GADApplicationIdentifier $CLEAN_APP_ID" ios/Runner/Info.plist
+          echo "All 3 iOS AdMob IDs validated (38 chars each, distinct units) and App ID injected."
       - name: Get Flutter packages & prepare iOS Podfile
         script: |
           flutter packages pub get
@@ -44,10 +61,12 @@ workflows:
           xcode-project use-profiles
       - name: Build signed iOS App Store IPA
         script: |
+          CLEAN_REW_ID="$(printf '%s' "$ADMOB_IOS_REWARDED_ID" | tr -d '[:space:]')"
+          CLEAN_INT_ID="$(printf '%s' "$ADMOB_IOS_INTERSTITIAL_ID" | tr -d '[:space:]')"
           flutter build ipa --release \
             --dart-define=USE_PROD_ADS=true \
-            --dart-define=ADMOB_IOS_REWARDED_ID="$ADMOB_IOS_REWARDED_ID" \
-            --dart-define=ADMOB_IOS_INTERSTITIAL_ID="$ADMOB_IOS_INTERSTITIAL_ID" \
+            --dart-define=ADMOB_IOS_REWARDED_ID="$CLEAN_REW_ID" \
+            --dart-define=ADMOB_IOS_INTERSTITIAL_ID="$CLEAN_INT_ID" \
             --export-options-plist=/Users/builder/export_options.plist
     artifacts:
       - build/ios/ipa/*.ipa
